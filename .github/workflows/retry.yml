@@ -9,6 +9,9 @@ jobs:
   retry:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      SUPPRESS_LABEL_WARNING: "True"
+      OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
     steps:
       - name: Install OCI CLI
         run: |
@@ -26,35 +29,31 @@ jobs:
           key_file=~/.oci/oci_api_key.pem
           EOF
           echo "${{ secrets.OCI_KEY_CONTENT }}" > ~/.oci/oci_api_key.pem
-          chmod 600 ~/.oci/oci_api_key.pem
+          chmod 600 ~/.oci/oci_api_key.pem ~/.oci/config
 
-      - name: Retry Stack Apply Loop
+      - name: Retry Stack Apply
         run: |
           STACK_ID="${{ secrets.OCI_STACK_ID }}"
-          for i in 1 2 3 4; do
-            echo "$(date): Attempt $i..."
-            JOB_ID=$(oci resource-manager job create-apply-job \
-              --stack-id "$STACK_ID" \
-              --execution-plan-strategy AUTO_APPROVED \
-              --query 'data.id' --raw-output 2>&1) || true
+          echo "$(date): Triggering Apply Job..."
+          JOB_ID=$(oci resource-manager job create-apply-job \
+            --stack-id "$STACK_ID" \
+            --execution-plan-strategy AUTO_APPROVED \
+            --query 'data.id' --raw-output 2>&1) || true
 
-            if [[ "$JOB_ID" == ocid1.* ]]; then
-              for j in $(seq 1 6); do
-                STATE=$(oci resource-manager job get --job-id "$JOB_ID" --query 'data."lifecycle-state"' --raw-output 2>/dev/null || echo "UNKNOWN")
-                if [[ "$STATE" == "SUCCEEDED" ]]; then
-                  echo "SUCCESS! Instance created!"
-                  exit 0
-                elif [[ "$STATE" == "FAILED" || "$STATE" == "CANCELED" ]]; then
-                  echo "Failed (Out of capacity)."
-                  break
-                fi
-                sleep 10
-              done
-            else
-              echo "Job trigger response: $JOB_ID"
-            fi
-
-            if [ "$i" -lt 4 ]; then
-              sleep 45
-            fi
-          done
+          if [[ "$JOB_ID" == ocid1.* ]]; then
+            echo "Job created: $JOB_ID"
+            for j in $(seq 1 12); do
+              STATE=$(oci resource-manager job get --job-id "$JOB_ID" --query 'data."lifecycle-state"' --raw-output 2>/dev/null || echo "UNKNOWN")
+              echo "Check $j: $STATE"
+              if [[ "$STATE" == "SUCCEEDED" ]]; then
+                echo "SUCCESS! Instance created!"
+                exit 0
+              elif [[ "$STATE" == "FAILED" || "$STATE" == "CANCELED" ]]; then
+                echo "Failed (Out of capacity)."
+                break
+              fi
+              sleep 15
+            done
+          else
+            echo "Job trigger response: $JOB_ID"
+          fi
