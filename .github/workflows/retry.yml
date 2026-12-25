@@ -34,26 +34,35 @@ jobs:
       - name: Retry Stack Apply
         run: |
           STACK_ID="${{ secrets.OCI_STACK_ID }}"
-          echo "$(date): Triggering Apply Job..."
-          JOB_ID=$(oci resource-manager job create-apply-job \
-            --stack-id "$STACK_ID" \
-            --execution-plan-strategy AUTO_APPROVED \
-            --query 'data.id' --raw-output 2>&1) || true
+          for i in $(seq 1 3); do
+            echo "$(date): Attempt $i - Triggering Apply Job..."
+            JOB_ID=$(oci resource-manager job create-apply-job \
+              --stack-id "$STACK_ID" \
+              --execution-plan-strategy AUTO_APPROVED \
+              --query 'data.id' --raw-output 2>&1) || true
 
-          if [[ "$JOB_ID" == ocid1.* ]]; then
-            echo "Job created: $JOB_ID"
-            for j in $(seq 1 12); do
-              STATE=$(oci resource-manager job get --job-id "$JOB_ID" --query 'data."lifecycle-state"' --raw-output 2>/dev/null || echo "UNKNOWN")
-              echo "Check $j: $STATE"
-              if [[ "$STATE" == "SUCCEEDED" ]]; then
-                echo "SUCCESS! Instance created!"
-                exit 0
-              elif [[ "$STATE" == "FAILED" || "$STATE" == "CANCELED" ]]; then
-                echo "Failed (Out of capacity)."
-                break
-              fi
+            if [[ "$JOB_ID" == ocid1.* ]]; then
+              echo "Job created: $JOB_ID"
+              for j in $(seq 1 12); do
+                STATE=$(oci resource-manager job get --job-id "$JOB_ID" --query 'data."lifecycle-state"' --raw-output 2>/dev/null || echo "UNKNOWN")
+                echo "Check $j: $STATE"
+                if [[ "$STATE" == "SUCCEEDED" ]]; then
+                  echo "SUCCESS! Instance created!"
+                  exit 0
+                elif [[ "$STATE" == "FAILED" || "$STATE" == "CANCELED" ]]; then
+                  echo "Failed (Out of capacity)."
+                  break
+                fi
+                sleep 15
+              done
+            else
+              echo "Job trigger response: $JOB_ID"
+            fi
+
+            if [[ "$i" -lt 3 ]]; then
+              echo "Waiting 15s before next attempt..."
               sleep 15
-            done
-          else
-            echo "Job trigger response: $JOB_ID"
-          fi
+            fi
+          done
+          echo "All retry attempts failed."
+          exit 1
